@@ -67,7 +67,7 @@ async function api(path, data, method = data ? "POST" : "GET", retry = true) {
       location.hash = "login";
       throw Error("Your session expired. Sign in again.");
     }
-    if (res.status >= 500 && res.status !== 503)
+    if (res.status === 500 || res.status >= 504)
       throw Error("Server error. Please try again.");
     throw Error(json.detail || "Request failed. Please try again.");
   }
