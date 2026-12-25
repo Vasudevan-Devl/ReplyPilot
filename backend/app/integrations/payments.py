@@ -34,6 +34,8 @@ def create_order(
     customer_phone: str = "",
 ) -> dict:
     if provider == "razorpay":
+        if amount_paise < 100:
+            raise PaymentError("Minimum order amount is 100 paise.", 422)
         if not settings.razorpay_key_id or not settings.razorpay_key_secret:
             raise PaymentError(
                 "Razorpay credentials (RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET) are not configured.",

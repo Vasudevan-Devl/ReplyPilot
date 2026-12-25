@@ -267,6 +267,12 @@ export async function billingPage({ body, biz, api, esc, toast }) {
               currency: res.currency,
               name: "ReplyPilot",
               order_id: res.order_id,
+              modal: {
+                ondismiss: async () => {
+                  toast("Payment cancelled.");
+                  await load();
+                },
+              },
               handler: async (resp) => {
                 try {
                   await call("verify", {
@@ -280,6 +286,10 @@ export async function billingPage({ body, biz, api, esc, toast }) {
                 }
                 await load();
               },
+            });
+            rzp.on("payment.failed", async (resp) => {
+              toast(resp?.error?.description || "Payment failed. Please try again.");
+              await load();
             });
             rzp.open();
           } else if (res.provider === "cashfree" && res.payment_session_id) {
