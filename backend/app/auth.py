@@ -1,4 +1,4 @@
-import secrets, hashlib, smtplib, ssl, jwt
+import secrets, hashlib, smtplib, ssl, jwt, httpx
 from email.message import EmailMessage
 from datetime import timedelta
 from fastapi import (
@@ -86,7 +86,9 @@ def public(u):
         email=u.email,
         id=u.id,
         verified=u.verified,
-        email_configured=bool(cfg.smtp_host and cfg.smtp_from),
+        email_configured=bool(
+            (cfg.brevo_api_key and cfg.smtp_from) or (cfg.smtp_host and cfg.smtp_from)
+        ),
     )
 
 
@@ -214,6 +216,27 @@ def delete_account(response: Response, u: User = auth, db: Session = dbdep):
 
 
 def _send_smtp(to_email: str, subject: str, body: str):
+    if cfg.brevo_api_key and cfg.smtp_from:
+        try:
+            r = httpx.post(
+                "https://api.brevo.com/v3/smtp/email",
+                headers={
+                    "api-key": cfg.brevo_api_key,
+                    "content-type": "application/json",
+                },
+                json={
+                    "sender": {"email": cfg.smtp_from, "name": "ReplyPilot"},
+                    "to": [{"email": to_email}],
+                    "subject": subject,
+                    "textContent": body,
+                },
+                timeout=10,
+            )
+            if r.status_code >= 400:
+                raise HTTPException(502, "Email delivery failed.")
+            return
+        except httpx.HTTPError:
+            raise HTTPException(502, "Email delivery failed.")
     if not cfg.smtp_host or not cfg.smtp_from:
         raise HTTPException(503, "Email delivery requires SMTP configuration.")
     msg = EmailMessage()
@@ -232,7 +255,9 @@ def _send_smtp(to_email: str, subject: str, body: str):
 
 
 def mail(db, u, model, route):
-    if not cfg.smtp_host or not cfg.smtp_from:
+    if not (
+        (cfg.brevo_api_key and cfg.smtp_from) or (cfg.smtp_host and cfg.smtp_from)
+    ):
         raise HTTPException(503, "Email delivery requires SMTP configuration.")
     if u:
         raw = secrets.token_urlsafe(32)

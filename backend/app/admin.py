@@ -1066,8 +1066,11 @@ def admin_integrations(admin: PlatformAdmin = require_admin, db=dbdep):
             "gemini_configured": bool(settings.gemini_api_key),
             "qdrant_configured": bool(settings.qdrant_url),
             "redis_configured": bool(settings.redis_url),
-            "smtp_configured": bool(settings.smtp_host and settings.smtp_from),
-            "smtp_host": settings.smtp_host or "Not configured",
+            "smtp_configured": bool(
+                (settings.brevo_api_key and settings.smtp_from)
+                or (settings.smtp_host and settings.smtp_from)
+            ),
+            "smtp_host": "api.brevo.com (HTTPS)" if settings.brevo_api_key else (settings.smtp_host or "Not configured"),
             "smtp_from_masked": _mask_email(settings.smtp_from),
             "whatsapp_meta_configured": bool(settings.meta_app_id and settings.meta_app_secret),
             "whatsapp_app_id_masked": _mask(settings.meta_app_id),
@@ -1211,7 +1214,7 @@ def admin_system_health(admin: PlatformAdmin = require_admin, db=dbdep):
             "gemini": "configured" if settings.gemini_api_key else "unconfigured",
             "qdrant": "configured" if settings.qdrant_url else "unconfigured",
             "redis": "configured" if settings.redis_url else "unconfigured",
-            "smtp": "configured" if (settings.smtp_host and settings.smtp_from) else "unconfigured",
+            "smtp": "configured" if ((settings.brevo_api_key and settings.smtp_from) or (settings.smtp_host and settings.smtp_from)) else "unconfigured",
             "payments": payment_gateway.configured_provider() or "unconfigured",
         },
         "recent_errors": [

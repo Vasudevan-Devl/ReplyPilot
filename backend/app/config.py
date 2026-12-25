@@ -15,6 +15,7 @@ class Settings(BaseSettings):
     smtp_user: str = ""
     smtp_password: str = ""
     smtp_from: str = ""
+    brevo_api_key: str = ""
     gemini_api_key: str = ""
     generation_model: str = ""
     embedding_model: str = ""

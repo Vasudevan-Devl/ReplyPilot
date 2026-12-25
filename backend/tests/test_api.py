@@ -152,3 +152,31 @@ def test_registration_otp(client, monkeypatch):
     ok = client.post(a + "verify-otp", json={"otp": otp})
     assert ok.status_code == 200 and ok.json()["verified"] is True
     assert client.post(a + "verify-otp", json={"otp": otp}).status_code == 400
+
+
+def test_brevo_https_email_configured_and_send(client, monkeypatch):
+    import httpx
+    from backend.app import auth as auth_mod
+
+    monkeypatch.setattr(settings, "smtp_host", "")
+    monkeypatch.setattr(settings, "brevo_api_key", "xkeysib-test-key")
+    monkeypatch.setattr(settings, "smtp_from", "replypilotvasuadmin@gmail.com")
+    signup(client)
+    me = client.get(a + "me")
+    assert me.status_code == 200 and me.json()["email_configured"] is True
+
+    called = []
+
+    class Resp:
+        status_code = 201
+
+    monkeypatch.setattr(
+        httpx,
+        "post",
+        lambda url, **kw: called.append((url, kw)) or Resp(),
+    )
+    auth_mod._send_smtp("user@example.org", "Hello", "Code: 123456")
+    assert len(called) == 1
+    assert called[0][0] == "https://api.brevo.com/v3/smtp/email"
+    assert called[0][1]["headers"]["api-key"] == "xkeysib-test-key"
+    assert called[0][1]["json"]["sender"]["email"] == "replypilotvasuadmin@gmail.com"
