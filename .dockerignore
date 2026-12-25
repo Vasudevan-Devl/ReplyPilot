@@ -1,0 +1,15 @@
+**
+!alembic.ini
+!backend/
+!backend/requirements.txt
+!backend/app/
+!backend/app/**/*.py
+!backend/migrations/
+!backend/migrations/**
+!frontend/
+!frontend/**
+**/.env*
+**/*.local
+**/__pycache__/
+**/*.pem
+**/*.key

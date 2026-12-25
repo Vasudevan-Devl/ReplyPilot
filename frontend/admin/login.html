@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>ReplyPilot · Platform Admin Sign In</title>
+    <link rel="stylesheet" href="/vendor/bootstrap.min.css" />
+    <link rel="stylesheet" href="/vendor/bootstrap-icons.min.css" />
+    <link rel="stylesheet" href="/css/admin.css?v=20261225c" />
+  </head>
+  <body class="rp-admin-login">
+    <main class="rp-login-card">
+      <div class="d-flex align-items-center gap-2 mb-3">
+        <span class="rp-brand-mark"><i class="bi bi-shield-lock-fill"></i></span>
+        <div>
+          <div class="fw-bold fs-5 lh-sm">ReplyPilot Admin</div>
+          <div class="small" style="color: var(--rp-muted-dark)">Platform Owner Console</div>
+        </div>
+      </div>
+
+      <div id="err-box" class="alert alert-danger py-2 small" hidden></div>
+
+      <form id="login-form">
+        <h1 class="h5 fw-bold mb-1">Administrator sign in</h1>
+        <p class="small mb-3" style="color: var(--rp-muted-dark)">
+          Independent platform credentials required. Customer workspace logins are not accepted.
+        </p>
+        <div class="mb-3">
+          <label class="form-label small fw-semibold" for="admin-email">Admin email</label>
+          <input
+            id="admin-email"
+            name="email"
+            type="email"
+            class="form-control bg-dark text-white border-secondary"
+            autocomplete="username"
+            required
+          />
+        </div>
+        <div class="mb-3">
+          <label class="form-label small fw-semibold" for="admin-password">Password</label>
+          <input
+            id="admin-password"
+            name="password"
+            type="password"
+            class="form-control bg-dark text-white border-secondary"
+            autocomplete="current-password"
+            required
+          />
+        </div>
+        <button id="login-btn" type="submit" class="btn w-100 fw-semibold text-white" style="background: var(--rp-purple)">
+          Sign in to Platform Admin
+        </button>
+      </form>
+
+      <form id="mfa-form" hidden>
+        <h1 class="h5 fw-bold mb-1">Two-factor verification</h1>
+        <p class="small mb-3" style="color: var(--rp-muted-dark)">
+          Enter the 6-digit code from your authenticator app.
+        </p>
+        <div class="mb-3">
+          <label class="form-label small fw-semibold" for="mfa-code">Authenticator code</label>
+          <input
+            id="mfa-code"
+            name="code"
+            type="text"
+            inputmode="numeric"
+            pattern="\d{6}"
+            maxlength="6"
+            class="form-control bg-dark text-white border-secondary text-center fs-5"
+            placeholder="000000"
+            required
+          />
+        </div>
+        <button type="submit" class="btn w-100 fw-semibold text-white mb-2" style="background: var(--rp-purple)">
+          Verify &amp; Continue
+        </button>
+        <button type="button" id="mfa-back" class="btn btn-outline-secondary btn-sm w-100">
+          Back to password
+        </button>
+      </form>
+
+      <div class="mt-4 pt-3 border-top border-secondary d-flex justify-content-between align-items-center small" style="color: var(--rp-muted-dark)">
+        <span>Protected by session &amp; audit logging</span>
+        <a href="/#home" class="text-decoration-none" style="color: var(--rp-cyan)">Public site</a>
+      </div>
+    </main>
+
+    <script type="module">
+      const errBox = document.getElementById("err-box");
+      const loginForm = document.getElementById("login-form");
+      const mfaForm = document.getElementById("mfa-form");
+      let pendingMfaToken = "";
+
+      async function adminApi(path, body, method = body ? "POST" : "GET") {
+        const res = await fetch("/api/v1/" + path, {
+          method,
+          headers: {
+            "Content-Type": "application/json",
+            "X-ReplyPilot": "1",
+          },
+          body: body ? JSON.stringify(body) : undefined,
+        });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(json.detail || "Authentication failed.");
+        return json;
+      }
+
+      try {
+        await adminApi("admin/auth/me");
+        window.location.replace("/admin/");
+      } catch {
+        // Not logged in as admin yet.
+      }
+
+      loginForm.onsubmit = async (e) => {
+        e.preventDefault();
+        errBox.hidden = true;
+        const fd = Object.fromEntries(new FormData(loginForm));
+        try {
+          const res = await adminApi("admin/auth/login", fd);
+          if (res.mfa_required) {
+            pendingMfaToken = res.mfa_token;
+            loginForm.hidden = true;
+            mfaForm.hidden = false;
+            document.getElementById("mfa-code").focus();
+            return;
+          }
+          window.location.replace("/admin/");
+        } catch (err) {
+          errBox.textContent = err.message;
+          errBox.hidden = false;
+        }
+      };
+
+      mfaForm.onsubmit = async (e) => {
+        e.preventDefault();
+        errBox.hidden = true;
+        try {
+          await adminApi("admin/auth/mfa/verify", {
+            mfa_token: pendingMfaToken,
+            code: document.getElementById("mfa-code").value.trim(),
+          });
+          window.location.replace("/admin/");
+        } catch (err) {
+          errBox.textContent = err.message;
+          errBox.hidden = false;
+        }
+      };
+
+      document.getElementById("mfa-back").onclick = () => {
+        pendingMfaToken = "";
+        mfaForm.hidden = true;
+        loginForm.hidden = false;
+        errBox.hidden = true;
+      };
+    </script>
+  </body>
+</html>

@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Indigo / Travel goods</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #f4f1ea;
+        color: #173e39;
+        font: 16px/1.55 system-ui;
+      }
+      nav,
+      main {
+        max-width: 1180px;
+        margin: auto;
+        padding: 28px 6%;
+      }
+      nav {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+      }
+      nav strong {
+        font: italic bold 33px Georgia;
+        letter-spacing: -2px;
+      }
+      small {
+        letter-spacing: 0.14em;
+        font-size: 11px;
+        font-weight: 700;
+      }
+      main {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8%;
+        align-items: center;
+        min-height: 72vh;
+      }
+      h1 {
+        font: normal clamp(48px, 6vw, 90px) / 0.98 Georgia;
+        letter-spacing: -0.06em;
+        margin: 20px 0;
+      }
+      p {
+        max-width: 380px;
+      }
+      svg {
+        background: #d7dfd0;
+        border-radius: 48% 48% 8px 8px;
+        width: 100%;
+      }
+      @media (max-width: 700px) {
+        main {
+          display: flex;
+          flex-direction: column;
+          align-items: start;
+        }
+        svg {
+          max-width: 360px;
+          margin: 24px auto;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <nav><strong>indigo.</strong><small>TRAVEL GOODS</small></nav>
+    <main>
+      <article>
+        <small>THE WEEKENDER</small>
+        <h1>Ready for a<br />short escape.</h1>
+        <p>
+          Meet the Indigo travel bag. Ask our team about pricing or the warranty
+          using the chat below.
+        </p>
+      </article>
+      <svg
+        viewBox="0 0 480 500"
+        role="img"
+        aria-label="Illustration of an indigo weekend bag"
+      >
+        <ellipse cx="240" cy="383" rx="177" ry="18" fill="#b9c8b6" />
+        <path
+          d="M165 243C165 58 315 58 315 243"
+          fill="none"
+          stroke="#815337"
+          stroke-width="17"
+        />
+        <path
+          d="M79 246Q85 207 137 207H343Q395 207 401 246L427 357Q430 383 389 383H91Q50 383 53 357Z"
+          fill="#293f68"
+        />
+        <path d="M98 228H382L398 350H82Z" fill="#344c7d" />
+        <path d="M111 225H369" stroke="#e5b269" stroke-width="4" />
+        <path
+          d="M162 382V218C162 42 318 42 318 218V382"
+          fill="none"
+          stroke="#ab7249"
+          stroke-width="17"
+        />
+        <rect x="193" y="276" width="94" height="43" rx="5" fill="#d6a475" />
+        <text
+          x="240"
+          y="304"
+          fill="#4b3220"
+          font-family="Georgia"
+          font-size="20"
+          text-anchor="middle"
+        >
+          indigo.
+        </text>
+      </svg>
+    </main>
+    <!-- REPLYPILOT -->
+  </body>
+</html>
