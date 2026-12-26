@@ -12,6 +12,7 @@ from .auth import auth, dbdep
 from .billing_models import PaymentTransaction, Plan, Subscription, UsageRecord
 from .channel_models import WebhookEvent
 from .businesses import require, tenant
+from .config import settings
 from .database import Session
 from .integrations import payments
 from .models import Audit, Business, User, now
@@ -733,20 +734,122 @@ def get_invoice(tx_id: UUID, ctx=Depends(tenant), db=dbdep):
     tx = db.scalar(
         select(PaymentTransaction).filter_by(business_id=b.id, id=str(tx_id))
     )
-    if not tx or tx.status != "paid":
-        raise HTTPException(404, "Paid invoice unavailable.")
+    if not tx:
+        raise HTTPException(404, "Invoice not found.")
     plan = db.get(Plan, tx.plan_id)
+    sub = db.get(Subscription, tx.subscription_id) if tx.subscription_id else None
+    owner = db.get(User, m.user_id) if m and m.user_id else None
+    profile = b.profile if isinstance(b.profile, dict) else {}
+    raw = tx.raw_payload if isinstance(tx.raw_payload, dict) else {}
+    payload_entity = (
+        raw.get("payload", {}).get("payment", {}).get("entity")
+        if isinstance(raw.get("payload"), dict)
+        else None
+    )
+    if not isinstance(payload_entity, dict):
+        payload_entity = raw.get("entity") if isinstance(raw.get("entity"), dict) else {}
+
+    raw_method = payload_entity.get("method") or raw.get("method")
+    method_labels = {
+        "upi": "UPI",
+        "card": "Card",
+        "netbanking": "NetBanking",
+        "wallet": "Wallet",
+        "emi": "EMI",
+    }
+    payment_method = (
+        method_labels.get(str(raw_method).lower(), str(raw_method).upper())
+        if raw_method
+        else None
+    )
+
+    tax_paise = raw.get("tax_paise") if isinstance(raw.get("tax_paise"), int) else 0
+    discount_paise = (
+        raw.get("discount_paise") if isinstance(raw.get("discount_paise"), int) else 0
+    )
+    gstin = profile.get("gstin") or None
+    amount_inr = round(tx.amount_paise / 100, 2)
+    tax_inr = round(tax_paise / 100, 2) if tax_paise > 0 else None
+    discount_inr = round(discount_paise / 100, 2) if discount_paise > 0 else None
+    subtotal_inr = round(
+        (tx.amount_paise - max(0, tax_paise) + max(0, discount_paise)) / 100, 2
+    )
+
+    status_map = {
+        "paid": "PAID",
+        "created": "PENDING",
+        "failed": "FAILED",
+        "refunded": "REFUNDED",
+    }
+    status_label = status_map.get(tx.status, (tx.status or "PENDING").upper())
+    invoice_title = "TAX INVOICE" if (tax_inr or gstin) else "INVOICE"
+
+    period_start = (
+        sub.current_period_start
+        if sub and sub.current_period_start and sub.plan_id == tx.plan_id
+        else None
+    )
+    period_end = (
+        sub.current_period_end
+        if sub and sub.current_period_end and sub.plan_id == tx.plan_id
+        else None
+    )
+    billing_period = (
+        f"{period_start.strftime('%d %b %Y')} - {period_end.strftime('%d %b %Y')}"
+        if period_start and period_end
+        else "Monthly subscription"
+    )
+    address_parts = [
+        str(profile.get("address")).strip() if profile.get("address") else "",
+        str(profile.get("country")).strip() if profile.get("country") else "",
+    ]
+    customer_address = ", ".join([p for p in address_parts if p]) or None
+
     return {
         "invoice_number": "RP-" + tx.id[:8].upper(),
+        "invoice_title": invoice_title,
         "business_name": b.name,
         "plan_name": plan.name if plan else "Plan",
         "provider": tx.provider,
         "order_id": tx.order_id,
         "payment_id": tx.payment_id,
-        "amount_inr": round(tx.amount_paise / 100, 2),
-        "currency": tx.currency,
+        "payment_method": payment_method,
+        "amount_inr": amount_inr,
+        "subtotal_inr": subtotal_inr,
+        "discount_inr": discount_inr,
+        "tax_inr": tax_inr,
+        "total_inr": amount_inr,
+        "currency": tx.currency or "INR",
         "status": tx.status,
-        "issued_at": _stamp(tx.updated_at),
+        "status_label": status_label,
+        "issued_at": _stamp(tx.created_at),
+        "due_at": None,
+        "paid_at": _stamp(tx.updated_at) if tx.status == "paid" else None,
+        "billing_period_start": _stamp(period_start) if period_start else None,
+        "billing_period_end": _stamp(period_end) if period_end else None,
+        "issuer": {
+            "name": "ReplyPilot",
+            "tagline": "Your Business. Your Knowledge. Your AI.",
+            "email": settings.smtp_from or None,
+            "website": settings.origin or None,
+        },
+        "customer": {
+            "name": b.name,
+            "email": profile.get("contact_email") or (owner.email if owner else None),
+            "phone": profile.get("contact_phone") or None,
+            "address": customer_address,
+            "gstin": gstin,
+        },
+        "items": [
+            {
+                "description": f"ReplyPilot {plan.name if plan else 'Subscription'} Plan",
+                "plan": plan.name if plan else "Plan",
+                "billing_period": billing_period,
+                "quantity": 1,
+                "unit_price_inr": subtotal_inr,
+                "amount_inr": subtotal_inr,
+            }
+        ],
     }
 
 

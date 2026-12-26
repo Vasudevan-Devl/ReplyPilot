@@ -317,3 +317,108 @@ def test_downgrade_protection_lifecycle_worker_and_tenant_isolation(client, monk
         assert sub_after.status == "active"
         assert sub_after.cancel_at_period_end is False
         assert billing_mod.has_feature(db, bid, "whatsapp") is False
+
+
+def test_invoice_paid_pending_failed_and_isolation(client, monkeypatch):
+    from backend.app import billing as billing_mod
+    from backend.app.billing_models import PaymentTransaction
+    from backend.app.integrations import payments
+
+    monkeypatch.setattr(billing_mod.settings, "razorpay_key_id", "rzp_test_inv")
+    monkeypatch.setattr(billing_mod.settings, "razorpay_key_secret", "rzp_sec_inv")
+    monkeypatch.setattr(billing_mod.settings, "razorpay_webhook_secret", "rzp_wh_inv")
+    counter = {"n": 0}
+
+    def fake_order(**kw):
+        counter["n"] += 1
+        return {
+            "provider": "razorpay",
+            "order_id": f"order_inv_{counter['n']}",
+            "amount_paise": kw["amount_paise"],
+            "currency": "INR",
+            "key_id": "rzp_test_inv",
+        }
+
+    monkeypatch.setattr(payments, "create_order", fake_order)
+
+    a = "/api/v1/auth/"
+    creds = {"email": "inv_owner@example.org", "password": "Password123!", "name": "Inv Owner"}
+    client.post(a + "register", json=creds)
+    client.post(a + "login", json={"email": creds["email"], "password": creds["password"]})
+    bid = client.post(
+        "/api/v1/businesses",
+        json={"name": "Invoice Store", "contact_email": "billing@invoicestore.test", "address": "Chennai", "country": "India"},
+    ).json()["id"]
+    p = {"business_id": bid}
+
+    # 1. Pending (created) invoice
+    ord_pending = client.post("/api/v1/billing/checkout", params=p, json={"plan_code": "growth"}).json()
+    with Session(client.db) as db:
+        tx_pending = db.scalar(select(PaymentTransaction).filter_by(order_id=ord_pending["order_id"]))
+        pending_id = tx_pending.id
+
+    inv_pending = client.get(f"/api/v1/billing/invoices/{pending_id}", params=p)
+    assert inv_pending.status_code == 200
+    jp = inv_pending.json()
+    assert jp["status"] == "created"
+    assert jp["status_label"] == "PENDING"
+    assert jp["invoice_title"] == "INVOICE"
+    assert jp["amount_inr"] == 499.0
+    assert jp["tax_inr"] is None
+    assert jp["paid_at"] is None
+    assert jp["customer"]["name"] == "Invoice Store"
+    assert jp["customer"]["email"] == "billing@invoicestore.test"
+    assert "Chennai" in (jp["customer"]["address"] or "")
+    assert len(jp["items"]) == 1 and jp["items"][0]["quantity"] == 1
+
+    # 2. Paid invoice via verified Razorpay webhook
+    wh_body = json.dumps(
+        {
+            "event": "payment.captured",
+            "payload": {
+                "payment": {
+                    "entity": {
+                        "id": "pay_inv_ok",
+                        "order_id": ord_pending["order_id"],
+                        "status": "captured",
+                        "captured": True,
+                        "amount": 49900,
+                        "currency": "INR",
+                        "method": "upi",
+                    }
+                }
+            },
+        }
+    ).encode()
+    assert client.post(
+        "/api/v1/billing/webhook",
+        content=wh_body,
+        headers={"content-type": "application/json", "x-razorpay-signature": _rzp_sign(wh_body, "rzp_wh_inv")},
+    ).status_code == 200
+
+    inv_paid = client.get(f"/api/v1/billing/invoices/{pending_id}", params=p)
+    assert inv_paid.status_code == 200
+    jpaid = inv_paid.json()
+    assert jpaid["status"] == "paid"
+    assert jpaid["status_label"] == "PAID"
+    assert jpaid["payment_id"] == "pay_inv_ok"
+    assert jpaid["payment_method"] == "UPI"
+    assert jpaid["paid_at"] is not None
+    assert jpaid["total_inr"] == 499.0
+
+    # 3. Failed invoice
+    ord_fail = client.post("/api/v1/billing/checkout", params=p, json={"plan_code": "business"}).json()
+    with Session(client.db) as db:
+        tx_fail = db.scalar(select(PaymentTransaction).filter_by(order_id=ord_fail["order_id"]))
+        tx_fail.status = "failed"
+        fail_id = tx_fail.id
+        db.commit()
+
+    inv_fail = client.get(f"/api/v1/billing/invoices/{fail_id}", params=p)
+    assert inv_fail.status_code == 200
+    assert inv_fail.json()["status_label"] == "FAILED"
+    assert inv_fail.json()["paid_at"] is None
+
+    # 4. Cross-tenant isolation: Tenant B cannot view Tenant A's invoice
+    client.post(a + "register", json={**creds, "email": "inv_tenantb@example.org"})
+    assert client.get(f"/api/v1/billing/invoices/{pending_id}", params=p).status_code == 404

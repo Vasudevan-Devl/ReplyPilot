@@ -171,14 +171,15 @@ export async function billingPage({ body, biz, api, esc, toast }) {
                   <td><code>${esc(t.order_id)}</code></td>
                   <td><span class="pill ${t.status === "paid" ? "ok" : t.status === "failed" ? "danger" : "neutral"}">${esc(t.status)}</span></td>
                   <td>${new Date(t.created_at).toLocaleDateString()}</td>
-                  <td>${t.status === "paid" ? `<button class="outline btn-sm view-inv" data-id="${t.id}">Invoice</button>` : ""}</td>
+                  <td>${t.status === "paid" || t.status === "created" || t.status === "failed" || t.status === "refunded" ? `<button class="outline btn-sm view-inv" data-id="${t.id}">Invoice</button>` : ""}</td>
                 </tr>`,
               )
               .join("")}</tbody></table></div>`
           : '<div class="empty-state">No payment transactions yet.</div>'
       }</div>
-      <div id="invoice-box" class="mt-3" hidden></div>
     </section>
+
+    <section id="invoice-box" class="rp-invoice-wrap" hidden aria-label="Invoice preview"></section>
 
     <dialog id="downgrade-modal" aria-labelledby="dg-title">
       <h3 id="dg-title" class="mb-2">Schedule downgrade to Free?</h3>
@@ -324,13 +325,175 @@ export async function billingPage({ body, biz, api, esc, toast }) {
 
     body.querySelectorAll(".view-inv").forEach((btn) => {
       btn.onclick = async () => {
-        const inv = await call("invoices/" + btn.dataset.id);
-        const box = body.querySelector("#invoice-box");
-        box.hidden = false;
-        box.innerHTML = `<div class="panel">
-          <div class="spread"><strong>Invoice ${esc(inv.invoice_number)}</strong><button class="outline btn-sm" onclick="window.print()">Print</button></div>
-          <p class="mt-2 mb-0">Business: ${esc(inv.business_name)}<br>Plan: ${esc(inv.plan_name)}<br>Amount: ₹${esc(inv.amount_inr)} (${esc(inv.currency)})<br>Provider: ${esc(inv.provider)} · Payment ID: ${esc(inv.payment_id || "-")}<br>Issued: ${new Date(inv.issued_at).toLocaleString()}</p>
-        </div>`;
+        try {
+          const inv = await call("invoices/" + btn.dataset.id);
+          const box = body.querySelector("#invoice-box");
+          const curSymbol = inv.currency === "INR" ? "₹" : `${esc(inv.currency || "")} `;
+          const fmtMoney = (v) =>
+            `${curSymbol}${Number(v || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+          const fmtDate = (iso) =>
+            iso
+              ? new Date(iso).toLocaleDateString("en-IN", {
+                  day: "2-digit",
+                  month: "short",
+                  year: "numeric",
+                })
+              : "-";
+          const statusCls = (inv.status_label || inv.status || "pending").toLowerCase();
+          const badgeCls =
+            statusCls === "paid"
+              ? "paid"
+              : statusCls === "failed"
+                ? "failed"
+                : statusCls === "refunded"
+                  ? "refunded"
+                  : "pending";
+          const issuer = inv.issuer || {};
+          const cust = inv.customer || {};
+          const items = Array.isArray(inv.items) && inv.items.length
+            ? inv.items
+            : [
+                {
+                  description: `ReplyPilot ${inv.plan_name || "Subscription"} Plan`,
+                  plan: inv.plan_name || "Plan",
+                  billing_period: "Monthly subscription",
+                  quantity: 1,
+                  unit_price_inr: inv.amount_inr,
+                  amount_inr: inv.amount_inr,
+                },
+              ];
+
+          box.hidden = false;
+          box.innerHTML = `
+            <div class="inv-actions">
+              <div>
+                <strong>Invoice Preview</strong>
+                <span class="small muted ms-2">${esc(inv.invoice_number)}</span>
+              </div>
+              <div class="inv-actions-btns">
+                <button type="button" class="primary btn-sm" id="inv-print-btn">
+                  <i class="bi bi-printer"></i> Print / Save PDF
+                </button>
+                <button type="button" class="outline btn-sm" id="inv-close-btn">Close</button>
+              </div>
+            </div>
+
+            <article class="rp-invoice-sheet" aria-label="Invoice ${esc(inv.invoice_number)}">
+              <header class="inv-header">
+                <div class="inv-brand">
+                  <div class="inv-logo" aria-hidden="true">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
+                    </svg>
+                  </div>
+                  <div>
+                    <div class="inv-brand-name">${esc(issuer.name || "ReplyPilot")}</div>
+                    <div class="inv-brand-meta">${esc(issuer.tagline || "Your Business. Your Knowledge. Your AI.")}</div>
+                    ${issuer.email ? `<div class="inv-brand-meta">${esc(issuer.email)}</div>` : ""}
+                    ${issuer.website ? `<div class="inv-brand-meta">${esc(issuer.website)}</div>` : ""}
+                  </div>
+                </div>
+                <div class="inv-doc-meta">
+                  <h2 class="inv-doc-title">${esc(inv.invoice_title || "INVOICE")}</h2>
+                  <span class="inv-status-badge ${badgeCls}">${esc(inv.status_label || (inv.status || "").toUpperCase())}</span>
+                  <div class="inv-meta-list">
+                    <div>Invoice No: <strong>${esc(inv.invoice_number)}</strong></div>
+                    <div>Issue Date: <strong>${esc(fmtDate(inv.issued_at))}</strong></div>
+                    ${inv.due_at ? `<div>Due Date: <strong>${esc(fmtDate(inv.due_at))}</strong></div>` : ""}
+                  </div>
+                </div>
+              </header>
+
+              <section class="inv-parties">
+                <div>
+                  <div class="inv-section-label">Billed To</div>
+                  <div class="inv-party-name">${esc(cust.name || inv.business_name)}</div>
+                  ${cust.email ? `<div class="inv-party-line">${esc(cust.email)}</div>` : ""}
+                  ${cust.phone ? `<div class="inv-party-line">${esc(cust.phone)}</div>` : ""}
+                  ${cust.address ? `<div class="inv-party-line">${esc(cust.address)}</div>` : ""}
+                  ${cust.gstin ? `<div class="inv-party-line">GSTIN: <strong>${esc(cust.gstin)}</strong></div>` : ""}
+                </div>
+                <div>
+                  <div class="inv-section-label">Billing Details</div>
+                  <div class="inv-party-line">Workspace: <strong>${esc(inv.business_name)}</strong></div>
+                  <div class="inv-party-line">Plan: <strong>${esc(inv.plan_name)}</strong></div>
+                  <div class="inv-party-line">Currency: <strong>${esc(inv.currency || "INR")}</strong></div>
+                  ${inv.billing_period_start && inv.billing_period_end ? `<div class="inv-party-line">Service Period: <strong>${esc(fmtDate(inv.billing_period_start))} – ${esc(fmtDate(inv.billing_period_end))}</strong></div>` : ""}
+                </div>
+              </section>
+
+              <div class="inv-table-wrap">
+                <table class="inv-table">
+                  <thead>
+                    <tr>
+                      <th>Description</th>
+                      <th>Plan</th>
+                      <th>Billing Period</th>
+                      <th class="num">Qty</th>
+                      <th class="num">Unit Price</th>
+                      <th class="num">Amount</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${items
+                      .map(
+                        (item) => `<tr>
+                          <td><strong>${esc(item.description)}</strong></td>
+                          <td>${esc(item.plan || inv.plan_name)}</td>
+                          <td>${esc(item.billing_period || "-")}</td>
+                          <td class="num">${esc(item.quantity ?? 1)}</td>
+                          <td class="num">${esc(fmtMoney(item.unit_price_inr))}</td>
+                          <td class="num"><strong>${esc(fmtMoney(item.amount_inr))}</strong></td>
+                        </tr>`,
+                      )
+                      .join("")}
+                  </tbody>
+                </table>
+              </div>
+
+              <section class="inv-summary-grid">
+                <div class="inv-pay-box">
+                  <div class="inv-section-label">Payment Information</div>
+                  <div class="inv-pay-row"><span>Payment Status</span><strong>${esc(inv.status_label || (inv.status || "").toUpperCase())}</strong></div>
+                  <div class="inv-pay-row"><span>Gateway</span><strong>${esc((inv.provider || "").toUpperCase())}</strong></div>
+                  ${inv.payment_method ? `<div class="inv-pay-row"><span>Payment Method</span><strong>${esc(inv.payment_method)}</strong></div>` : ""}
+                  ${inv.order_id ? `<div class="inv-pay-row"><span>Order ID</span><code>${esc(inv.order_id)}</code></div>` : ""}
+                  ${inv.payment_id ? `<div class="inv-pay-row"><span>Payment ID</span><code>${esc(inv.payment_id)}</code></div>` : ""}
+                  ${inv.paid_at ? `<div class="inv-pay-row"><span>Payment Date</span><strong>${esc(fmtDate(inv.paid_at))}</strong></div>` : ""}
+                </div>
+
+                <div class="inv-totals">
+                  <div class="inv-total-row">
+                    <span>Subtotal</span>
+                    <span>${esc(fmtMoney(inv.subtotal_inr ?? inv.amount_inr))}</span>
+                  </div>
+                  ${inv.discount_inr ? `<div class="inv-total-row"><span>Discount</span><span>-${esc(fmtMoney(inv.discount_inr))}</span></div>` : ""}
+                  ${inv.tax_inr ? `<div class="inv-total-row"><span>Tax / GST</span><span>${esc(fmtMoney(inv.tax_inr))}</span></div>` : ""}
+                  <div class="inv-total-row grand">
+                    <span>Total (${esc(inv.currency || "INR")})</span>
+                    <span>${esc(fmtMoney(inv.total_inr ?? inv.amount_inr))}</span>
+                  </div>
+                </div>
+              </section>
+
+              <footer class="inv-footer">
+                <div>
+                  <strong>Thank you for choosing ReplyPilot.</strong><br />
+                  ${issuer.email ? `Billing support: ${esc(issuer.email)}` : "This is a computer-generated invoice."}
+                </div>
+                <div>Reference: <strong>${esc(inv.invoice_number)}</strong></div>
+              </footer>
+            </article>`;
+
+          box.querySelector("#inv-print-btn").onclick = () => window.print();
+          box.querySelector("#inv-close-btn").onclick = () => {
+            box.hidden = true;
+            box.innerHTML = "";
+          };
+          box.scrollIntoView({ behavior: "smooth", block: "start" });
+        } catch (error) {
+          toast(error.message || "Unable to load invoice.");
+        }
       };
     });
   }
