@@ -41,10 +41,10 @@ DEFAULT_PLANS = [
     {
         "code": "growth",
         "name": "Growth",
-        "description": "1 business, 1 chatbot, 1,000 AI replies/month, website widget, basic WhatsApp support, and lead capture.",
+        "description": "Up to 3 businesses/chatbots, 1,000 AI replies/month, website widget, basic WhatsApp support, and lead capture.",
         "price_inr_paise": 49900,
-        "max_businesses": 1,
-        "max_chatbots": 1,
+        "max_businesses": 3,
+        "max_chatbots": 3,
         "monthly_ai_replies": 1000,
         "features": {
             "website": True,
@@ -59,10 +59,10 @@ DEFAULT_PLANS = [
     {
         "code": "business",
         "name": "Business",
-        "description": "Up to 3 chatbots, 5,000 AI replies/month, Website + WhatsApp + Instagram, human takeover, team & analytics.",
+        "description": "Up to 6 businesses/chatbots, 5,000 AI replies/month, Website + WhatsApp + Instagram, human takeover, team & analytics.",
         "price_inr_paise": 149900,
-        "max_businesses": 3,
-        "max_chatbots": 3,
+        "max_businesses": 6,
+        "max_chatbots": 6,
         "monthly_ai_replies": 5000,
         "features": {
             "website": True,
@@ -864,6 +864,8 @@ async def billing_webhook(request: Request, db=dbdep):
     rzp_sig = request.headers.get("x-razorpay-signature")
     cf_sig = request.headers.get("x-webhook-signature")
     cf_ts = request.headers.get("x-webhook-timestamp")
+    entity: dict = {}
+    data: dict = {}
 
     if rzp_sig is not None:
         provider = "razorpay"

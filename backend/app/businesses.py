@@ -6,8 +6,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from fastapi import APIRouter, Depends, HTTPException, Response, UploadFile
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 from sqlalchemy import delete, select
+from sqlalchemy.orm import Session
 from .auth import auth, dbdep
-from .database import Session
 from .models import Audit, Business, BusinessAsset, Member, User, now
 
 router = APIRouter(prefix="/businesses")
@@ -270,20 +270,48 @@ def businesses(u: User = auth, db: Session = dbdep):
     return [view(*r) for r in db.execute(owned(u).order_by(Business.created_at))]
 
 
-@router.post("", status_code=201)
-def create(data: Profile, u: User = auth, db: Session = dbdep):
+def _business_quota(db: Session, u: User, *, lock: bool = False) -> dict:
     from .billing import ensure_subscription
 
-    db.scalar(select(User.id).where(User.id == u.id).with_for_update())
-    workspaces = db.execute(owned(u).where(Member.role == "owner").with_for_update()).all()
+    stmt = owned(u).where(Member.role == "owner")
+    if lock:
+        stmt = stmt.with_for_update()
+    workspaces = db.execute(stmt).all()
     limit = 1
+    plan_name = "Free"
     for workspace, _ in workspaces:
         if not workspace.suspended_at:
             sub, plan = ensure_subscription(db, workspace.id)
-            if sub.status not in {"expired", "cancelled"}:
-                limit = max(limit, min(plan.max_businesses, plan.max_chatbots))
-    if len(workspaces) >= limit:
-        raise HTTPException(403, "Business limit reached. Upgrade your plan in Billing.")
+            if sub.status not in {"expired", "cancelled", "past_due"}:
+                cand = min(plan.max_businesses, plan.max_chatbots)
+                if cand > limit:
+                    limit = cand
+                    plan_name = plan.name
+    owned_count = len(workspaces)
+    return {
+        "owned_businesses": owned_count,
+        "business_limit": limit,
+        "can_create": owned_count < limit,
+        "plan_name": plan_name,
+    }
+
+
+@router.get("/quota")
+def quota(u: User = auth, db: Session = dbdep):
+    res = _business_quota(db, u, lock=False)
+    db.commit()
+    return res
+
+
+@router.post("", status_code=201)
+def create(data: Profile, u: User = auth, db: Session = dbdep):
+    db.scalar(select(User.id).where(User.id == u.id).with_for_update())
+    q = _business_quota(db, u, lock=True)
+    if not q["can_create"]:
+        raise HTTPException(
+            403,
+            f"Business limit reached ({q['owned_businesses']}/{q['business_limit']} on {q['plan_name']} plan). Upgrade your plan in Billing.",
+        )
     b = Business(name=data.name)
     db.add(b)
     db.flush()

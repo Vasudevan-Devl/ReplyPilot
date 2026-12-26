@@ -201,7 +201,10 @@ def test_plan_enforcement(widget):
     assert c.get("/api/v1/analytics/overview", params=custom).status_code == 403
     set_plan(c.db, p["business_id"])
     assert c.get("/api/v1/analytics/overview", params=custom).is_success
-    assert [c.post(b, json={"name": f"Extra {n}"}).status_code for n in range(3)] == [
+    assert [c.post(b, json={"name": f"Extra {n}"}).status_code for n in range(6)] == [
+        201,
+        201,
+        201,
         201,
         201,
         403,
@@ -227,7 +230,9 @@ def test_website_route_rejects_social_threads(widget, kind):
     )
     assert c.get("/api/v1/conversations/" + tid + "/messages", params=p).is_success
     with Session(c.db) as db:
-        assert not db.get(Thread, tid).handoff
+        thread = db.get(Thread, tid)
+        assert thread is not None
+        assert not thread.handoff
 
 
 def test_worker_suspension_and_resume(widget, monkeypatch):
@@ -240,10 +245,12 @@ def test_worker_suspension_and_resume(widget, monkeypatch):
         json=dict(title="Policy", content="Two days"),
     ).is_success
     with Session(c.db) as db:
-        db.get(Business, bid).suspended_at = now()
+        biz = db.get(Business, bid)
+        assert biz is not None
+        biz.suspended_at = now()
         db.commit()
         assert not worker.run_once(bid)
-        db.get(Business, bid).suspended_at = None
+        biz.suspended_at = None
         db.commit()
         assert worker.run_once(bid)
 
@@ -269,8 +276,12 @@ def test_contact_saved_for_admin_only(widget):
     assert c.post("/api/v1/public/contact", json=data).is_success
     assert c.get("/api/v1/admin/enquiries").status_code == 401
     with Session(c.db) as db:
-        assert db.scalar(select(Enquiry)).message == data["message"]
-        db.scalar(select(User)).is_super_admin = True
+        enquiry = db.scalar(select(Enquiry))
+        assert enquiry is not None
+        assert enquiry.message == data["message"]
+        user = db.scalar(select(User))
+        assert user is not None
+        user.is_super_admin = True
         db.add(
             PlatformAdmin(
                 name="QA Admin",

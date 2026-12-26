@@ -192,6 +192,7 @@ def test_billing_webhooks_dedup_failure_expiry_and_quota(widget, monkeypatch):
     # Expired subscription transitions to grace then expired
     with Session(c.db) as db:
         sub = db.scalar(select(Subscription).filter_by(business_id=bid))
+        assert sub is not None
         sub.cancel_at_period_end = False
         sub.current_period_end = now() - timedelta(days=5)
         sub.grace_until = now() - timedelta(days=1)
@@ -304,6 +305,7 @@ def test_downgrade_protection_lifecycle_worker_and_tenant_isolation(client, monk
     with Session(client.db) as db:
         sub = db.scalar(select(Subscription).filter_by(business_id=bid))
         free = db.scalar(select(Plan).filter_by(code="free"))
+        assert sub is not None and free is not None
         sub.cancel_at_period_end = True
         sub.pending_plan_id = free.id
         sub.status = "cancel_at_period_end"
@@ -313,6 +315,7 @@ def test_downgrade_protection_lifecycle_worker_and_tenant_isolation(client, monk
         assert billing_mod.process_scheduled_downgrades(db) == 0
         db.commit()
         sub_after = db.scalar(select(Subscription).filter_by(business_id=bid))
+        assert sub_after is not None
         assert sub_after.plan_id == free.id
         assert sub_after.status == "active"
         assert sub_after.cancel_at_period_end is False
@@ -355,6 +358,7 @@ def test_invoice_paid_pending_failed_and_isolation(client, monkeypatch):
     ord_pending = client.post("/api/v1/billing/checkout", params=p, json={"plan_code": "growth"}).json()
     with Session(client.db) as db:
         tx_pending = db.scalar(select(PaymentTransaction).filter_by(order_id=ord_pending["order_id"]))
+        assert tx_pending is not None
         pending_id = tx_pending.id
 
     inv_pending = client.get(f"/api/v1/billing/invoices/{pending_id}", params=p)
@@ -410,6 +414,7 @@ def test_invoice_paid_pending_failed_and_isolation(client, monkeypatch):
     ord_fail = client.post("/api/v1/billing/checkout", params=p, json={"plan_code": "business"}).json()
     with Session(client.db) as db:
         tx_fail = db.scalar(select(PaymentTransaction).filter_by(order_id=ord_fail["order_id"]))
+        assert tx_fail is not None
         tx_fail.status = "failed"
         fail_id = tx_fail.id
         db.commit()
@@ -422,3 +427,54 @@ def test_invoice_paid_pending_failed_and_isolation(client, monkeypatch):
     # 4. Cross-tenant isolation: Tenant B cannot view Tenant A's invoice
     client.post(a + "register", json={**creds, "email": "inv_tenantb@example.org"})
     assert client.get(f"/api/v1/billing/invoices/{pending_id}", params=p).status_code == 404
+
+
+def test_business_creation_limits_by_plan(client):
+    from backend.app.billing import ensure_default_plans, ensure_subscription
+
+    a = "/api/v1/auth/"
+    creds = {"email": "bizlimit@example.org", "password": "Password123!", "name": "Biz Limit"}
+    client.post(a + "register", json=creds)
+    client.post(a + "login", json={"email": creds["email"], "password": creds["password"]})
+
+    # 0 businesses -> can create 1st (Free)
+    q0 = client.get("/api/v1/businesses/quota").json()
+    assert q0["owned_businesses"] == 0 and q0["business_limit"] == 1 and q0["can_create"] is True
+
+    b1 = client.post("/api/v1/businesses", json={"name": "Biz 1"})
+    assert b1.status_code == 201
+    bid1 = b1.json()["id"]
+
+    # Free tier -> only 1 business allowed
+    q1 = client.get("/api/v1/businesses/quota").json()
+    assert q1["owned_businesses"] == 1 and q1["business_limit"] == 1 and q1["can_create"] is False
+    assert client.post("/api/v1/businesses", json={"name": "Biz 2"}).status_code == 403
+
+    def _set_plan(code: str):
+        with Session(client.db) as db:
+            plans = {pl.code: pl for pl in ensure_default_plans(db)}
+            sub, _ = ensure_subscription(db, bid1)
+            sub.plan_id = plans[code].id
+            sub.status = "active"
+            db.commit()
+
+    # Growth tier -> up to 3 businesses allowed
+    _set_plan("growth")
+    assert client.get("/api/v1/businesses/quota").json()["business_limit"] == 3
+    for i in (2, 3):
+        assert client.post("/api/v1/businesses", json={"name": f"Biz {i}"}).status_code == 201
+    assert client.post("/api/v1/businesses", json={"name": "Biz 4"}).status_code == 403
+
+    # Business tier -> up to 6 businesses allowed
+    _set_plan("business")
+    assert client.get("/api/v1/businesses/quota").json()["business_limit"] == 6
+    for i in (4, 5, 6):
+        assert client.post("/api/v1/businesses", json={"name": f"Biz {i}"}).status_code == 201
+    assert client.post("/api/v1/businesses", json={"name": "Biz 7"}).status_code == 403
+
+    # Agency tier -> up to 10 businesses allowed
+    _set_plan("agency")
+    assert client.get("/api/v1/businesses/quota").json()["business_limit"] == 10
+    for i in (7, 8, 9, 10):
+        assert client.post("/api/v1/businesses", json={"name": f"Biz {i}"}).status_code == 201
+    assert client.post("/api/v1/businesses", json={"name": "Biz 11"}).status_code == 403

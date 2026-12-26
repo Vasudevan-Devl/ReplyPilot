@@ -24,6 +24,7 @@ let timer,
   me,
   all,
   biz,
+  bizQuota,
   revision = 0;
 const roles = {
   owner: "Owner",
@@ -160,9 +161,10 @@ const pages = {
 function shell(page) {
   const existing = app.querySelector(".workspace");
   const switcher = existing?.querySelector("#switch");
+  const canCreate = Boolean(bizQuota?.can_create);
   const sameOptions =
     switcher &&
-    switcher.options.length === all.length + 1 &&
+    switcher.options.length === all.length + (canCreate ? 1 : 0) &&
     all.every((b, i) => switcher.options[i]?.value === b.id);
   const meta = pages[page] || ["plus-square", "New business", "Workspace", "Create a new business workspace"];
   const expectedTitle = meta[1];
@@ -230,7 +232,7 @@ function shell(page) {
         ${brandLink("#overview")}
         <button type="button" class="collapse-btn" id="sidebar-collapse" aria-label="Toggle sidebar" title="Collapse or expand sidebar">${icon("layout-sidebar")}</button>
       </div>
-      <select aria-label="Switch business" id="switch">${all.map((b) => `<option value="${b.id}" ${b.id === biz?.id ? "selected" : ""}>${esc(b.name)}</option>`).join("")}<option value="">+ New business</option></select>
+      <select aria-label="Switch business" id="switch">${all.map((b) => `<option value="${b.id}" ${b.id === biz?.id ? "selected" : ""}>${esc(b.name)}</option>`).join("")}${bizQuota?.can_create ? '<option value="">+ New business</option>' : ""}</select>
       ${navHtml}
       <div class="aside-foot">
         <a class="aside-user" href="#account" title="${esc(me.name)}">
@@ -448,11 +450,20 @@ async function dashboard(page, version, subroute = "") {
     const content = app.querySelector(".content");
     if (content) content.classList.remove("mailroom");
   }
-  const user = await api("auth/me"),
-    businesses = await api("businesses");
+  const [user, businesses, q] = await Promise.all([
+    api("auth/me"),
+    api("businesses"),
+    api("businesses/quota").catch(() => null),
+  ]);
   if (version !== revision) return;
   me = user;
   all = businesses;
+  bizQuota = q || {
+    owned_businesses: all.length,
+    business_limit: 1,
+    can_create: all.length === 0,
+    plan_name: "Free",
+  };
   biz = all.find((b) => b.id === localStorage.getItem(selectedKey())) || all[0];
   if (["knowledge", "settings", "channels"].includes(page) && !canEdit()) {
     go("overview");
@@ -549,7 +560,14 @@ async function dashboard(page, version, subroute = "") {
     return;
   }
   if (page === "businesses") {
-    body.innerHTML = `<section class="panel"><div class="spread mb-3"><div><h3>Your workspaces</h3><p class="m-0">Select a business workspace or create a new one.</p></div><a class="action" href="#new">+ New business</a></div>${all.map((b) => `<div class="spread rowline"><div><strong>${esc(b.name)}</strong><div><small>${esc(roles[b.role] || b.role)}</small></div></div><button class="outline btn-sm" data-id="${b.id}">Open workspace →</button></div>`).join("") || '<div class="empty-state">No workspaces yet.</div>'}</section>`;
+    const canCreate = Boolean(bizQuota?.can_create);
+    const limitNote = bizQuota
+      ? `Using ${bizQuota.owned_businesses} of ${bizQuota.business_limit} business(es) on ${esc(bizQuota.plan_name)} plan.`
+      : "Select a business workspace or create a new one.";
+    const actionHtml = canCreate
+      ? '<a class="action" href="#new">+ New business</a>'
+      : '<a class="outline btn-sm" href="#billing">Upgrade plan to add business →</a>';
+    body.innerHTML = `<section class="panel"><div class="spread mb-3"><div><h3>Your workspaces</h3><p class="m-0">${limitNote}</p></div>${actionHtml}</div>${all.map((b) => `<div class="spread rowline"><div><strong>${esc(b.name)}</strong><div><small>${esc(roles[b.role] || b.role)}</small></div></div><button class="outline btn-sm" data-id="${b.id}">Open workspace →</button></div>`).join("") || '<div class="empty-state">No workspaces yet.</div>'}</section>`;
     body
       .querySelectorAll("button")
       .forEach((el) => (el.onclick = () => choose(el.dataset.id)));
@@ -574,8 +592,13 @@ async function dashboard(page, version, subroute = "") {
         if (badge) badge.textContent = updated.name;
       },
     });
-  if (page === "new")
+  if (page === "new") {
+    if (!bizQuota?.can_create) {
+      body.innerHTML = `<section class="panel banner"><h2>Upgrade your subscription plan</h2><p>You are currently using <strong>${esc(bizQuota?.owned_businesses ?? all.length)}</strong> of <strong>${esc(bizQuota?.business_limit ?? 1)}</strong> allowed business(es) on the <strong>${esc(bizQuota?.plan_name || "Free")}</strong> plan. Upgrade to Growth (3 businesses), Business (6 businesses), or Agency (10 businesses) to add more workspaces.</p><a class="action" href="#billing">View plans &amp; upgrade →</a></section>`;
+      return;
+    }
     return profile(body, null);
+  }
   if (!biz) {
     body.innerHTML =
       '<section class="panel banner"><h2>Welcome to ReplyPilot</h2><p>Set up your first workspace to get started.</p><a class="outline" href="#new">Create business →</a></section>';
